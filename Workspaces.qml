@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -49,6 +50,7 @@ BarWidget {
   Component.onCompleted: { refreshDisplayOrder(); scheduleRefresh() }
   Component.onDestruction: { cursorQuery.running = false; refreshTimer.stop(); catalogQuery.running = false }
   onSettingsChanged: refreshDisplayOrder()
+  onVerticalChanged: if (!vertical) workspacePicker.close()
 
   Timer { id: refreshTimer; interval: 100; onTriggered: root.refreshModels() }
 
@@ -348,6 +350,95 @@ BarWidget {
   implicitWidth: groups.implicitWidth
   implicitHeight: groups.implicitHeight
   SettingsPanel { id: settingsPanel; bar: root.bar; workspaceWidget: root }
+  KeyboardPanel {
+    id: workspacePicker
+    bar: root.bar
+    anchorItem: null
+    property var monitor: null
+    readonly property var workspaceIds: root.workspacesFor(monitor)
+    contentWidth: fittedContentWidth(Style.space(320))
+    contentHeight: fittedContentHeight(loadedContentHeight, Style.space(400))
+    focusTarget: loadedContent
+    onAnchorItemChanged: if (!anchorItem) close()
+    onMonitorChanged: if (loadedContent) loadedContent.contentY = 0
+
+    function toggle(anchor, displayMonitor) {
+      if (open && anchorItem === anchor) {
+        close()
+      } else {
+        anchorItem = anchor
+        monitor = displayMonitor
+        open = true
+      }
+    }
+
+    content: Component {
+      Flickable {
+        id: scroller
+        implicitHeight: contentHeight
+        contentWidth: Math.max(1, width - Style.space(8))
+        contentHeight: body.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        clip: true
+        Controls.ScrollBar.vertical: Controls.ScrollBar {}
+        Keys.onEscapePressed: workspacePicker.close()
+
+        Column {
+          id: body
+          width: scroller.contentWidth
+          spacing: Style.space(6)
+
+          Text {
+            readonly property var display: root.displaySettings(workspacePicker.monitor)
+            width: parent.width
+            text: display.name || ""
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Color.foreground
+            font.family: Style.font.family
+            font.pixelSize: Style.font.title
+            font.bold: true
+          }
+          Text {
+            visible: !workspacePicker.workspaceIds.length
+            text: "No numbered workspaces"
+            color: Color.foreground
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+          GridLayout {
+            width: parent.width
+            columns: Math.max(1, Math.floor((width + columnSpacing) / (Style.space(64) + columnSpacing)))
+            columnSpacing: Style.space(4)
+            rowSpacing: Style.space(4)
+            uniformCellWidths: true
+
+            Repeater {
+              model: workspacePicker.workspaceIds
+              delegate: Button {
+                required property int modelData
+                readonly property var visibleWorkspace: workspacePicker.monitor ? workspacePicker.monitor.activeWorkspace : null
+                readonly property bool shown: !!visibleWorkspace && visibleWorkspace.id === modelData
+                readonly property bool focused: !!Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === modelData
+                Layout.fillWidth: true
+                text: shown ? "[" + modelData + "]" : String(modelData)
+                foreground: focused ? Color.urgent : Color.foreground
+                selected: shown
+                opacity: shown || activeFocus || hot || root.workspaceHasWindows(root.workspaceById(modelData)) ? 1 : 0.55
+                focusable: true
+                onClicked: {
+                  workspacePicker.close()
+                  root.focusWorkspace(modelData)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   GridLayout {
     id: groups
     columns: root.vertical ? 1 : Math.max(1, monitorRepeater.count)
@@ -360,7 +451,8 @@ BarWidget {
         required property var modelData
         readonly property string connector: modelData ? modelData.name : ""
         readonly property var display: root.displaySettings(modelData)
-        columns: root.vertical ? 1 : 2; columnSpacing: 0; rowSpacing: 0
+        readonly property int visibleWorkspaceId: modelData && modelData.activeWorkspace ? modelData.activeWorkspace.id : 0
+        columns: 2; columnSpacing: 0; rowSpacing: 0
         WidgetButton {
           id: displayButton
           bar: root.bar
@@ -368,29 +460,60 @@ BarWidget {
           text: group.display.name || group.connector
           labelVisible: false
           implicitWidth: root.vertical ? root.barSize : displayLabel.implicitWidth + scaledHorizontalMargin * 2
-          Row {
+          Grid {
             id: displayLabel
-            anchors.centerIn: parent; spacing: Style.space(6)
-            readonly property color labelColor: parent.active ? parent.activeColor : parent.foreground
-            Text { width: Style.space(22); text: group.display.icon || "\uf108"; horizontalAlignment: Text.AlignHCenter; color: displayLabel.labelColor; font.family: parent.parent.fontFamily; font.pixelSize: parent.parent.fontSize; renderType: Text.NativeRendering }
-            Text { visible: !root.setting("iconOnly", false) && !root.vertical; text: group.display.name || group.connector; color: displayLabel.labelColor; font.family: parent.parent.fontFamily; font.pixelSize: parent.parent.fontSize; renderType: Text.NativeRendering }
+            anchors.centerIn: parent
+            columns: root.vertical ? 1 : 2
+            columnSpacing: Style.space(6)
+            horizontalItemAlignment: Grid.AlignHCenter
+            scale: displayButton.pressScale
+            readonly property color labelColor: displayButton.active ? displayButton.activeColor : displayButton.foreground
+            readonly property real labelSize: root.vertical ? Math.round(displayButton.fontSize * 0.8) : displayButton.fontSize
+            Text {
+              width: Style.space(22)
+              text: group.display.icon || "\uf108"
+              textFormat: Text.PlainText
+              horizontalAlignment: Text.AlignHCenter
+              color: displayLabel.labelColor
+              font.family: displayButton.fontFamily
+              font.pixelSize: displayLabel.labelSize
+              renderType: Text.NativeRendering
+            }
+            Text {
+              visible: root.vertical || !root.setting("iconOnly", false)
+              text: root.vertical ? (group.visibleWorkspaceId > 0 ? String(group.visibleWorkspaceId) : "–") : (group.display.name || group.connector)
+              textFormat: Text.PlainText
+              width: root.vertical ? Math.max(1, root.barSize - Style.space(4)) : implicitWidth
+              elide: Text.ElideRight
+              horizontalAlignment: Text.AlignHCenter
+              color: root.vertical && Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === group.visibleWorkspaceId
+                ? displayButton.activeColor : displayLabel.labelColor
+              font.family: displayButton.fontFamily
+              font.pixelSize: displayLabel.labelSize
+              renderType: Text.NativeRendering
+            }
           }
-          tooltipText: (group.display.name || group.connector) + " · " + group.connector + "\nRight-click to customize this menubar"
+          tooltipText: (group.display.name || group.connector) + " · " + group.connector
+            + (root.vertical && group.visibleWorkspaceId > 0 ? " · Workspace " + group.visibleWorkspaceId : "")
+            + (root.vertical ? "\nClick to choose a workspace · Middle-click to focus this display" : "")
+            + "\nRight-click to customize this menubar"
           horizontalMargin: 4; fixedHeight: root.barSize
           onPressed: function(button) {
             if (button === Qt.RightButton) settingsPanel.toggle()
-            else if (button === Qt.LeftButton && group.modelData.activeWorkspace) group.modelData.activeWorkspace.activate()
+            else if (root.vertical && button === Qt.LeftButton) workspacePicker.toggle(displayButton, group.modelData)
+            else if (button === (root.vertical ? Qt.MiddleButton : Qt.LeftButton) && group.modelData.activeWorkspace)
+              group.modelData.activeWorkspace.activate()
           }
         }
         GridLayout {
-          columns: root.vertical ? 1 : Math.max(1, workspaceRepeater.count); columnSpacing: 0; rowSpacing: 0
+          columns: Math.max(1, workspaceRepeater.count); columnSpacing: 0; rowSpacing: 0
           Repeater {
             id: workspaceRepeater
-            model: root.workspacesFor(group.modelData)
+            model: root.vertical ? [] : root.workspacesFor(group.modelData)
             delegate: WidgetButton {
               required property int modelData
               readonly property var workspace: root.workspaceById(modelData)
-              readonly property bool shown: group.modelData.activeWorkspace && group.modelData.activeWorkspace.id === modelData
+              readonly property bool shown: group.visibleWorkspaceId === modelData
               readonly property bool focused: Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === modelData
               bar: root.bar
               text: shown ? "[" + modelData + "]" : String(modelData)

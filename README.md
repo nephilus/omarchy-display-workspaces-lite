@@ -17,6 +17,7 @@ The pointer moves between displays and each display's label lights up; square br
 - Groups workspaces under the display they are on, or the display a rule assigns them to.
 - Shows workspaces HyprMonCfg declares even before Hyprland creates them.
 - Tracks the visible workspace on each display and the keyboard-focused workspace separately, and keeps any workspace that still holds windows emphasized; only empty inactive ones dim.
+- On a left or right bar, each display takes one slot with its icon and current workspace number. Left-click to open its workspace picker beside the bar; choosing a workspace closes the picker. Middle-click to focus the display's current workspace. The top and bottom bars still show the full workspace list.
 - Highlights the display holding the pointer.
 - Right-click the display label to name displays, pick icons, and order display groups. Connected displays appear as a menubar-order strip with move controls; a remembered-display picker edits connected or disconnected displays and forgets obsolete entries after confirmation.
 
