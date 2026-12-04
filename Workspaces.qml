@@ -421,11 +421,15 @@ BarWidget {
                 readonly property var visibleWorkspace: workspacePicker.monitor ? workspacePicker.monitor.activeWorkspace : null
                 readonly property bool shown: !!visibleWorkspace && visibleWorkspace.id === modelData
                 readonly property bool focused: !!Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === modelData
+                readonly property bool occupied: root.workspaceHasWindows(root.workspaceById(modelData))
                 Layout.fillWidth: true
                 text: shown ? "[" + modelData + "]" : String(modelData)
-                foreground: focused ? Color.urgent : Color.foreground
+                iconText: occupied ? "•" : ""
+                iconSize: Style.font.body
+                foreground: shown || occupied ? Color.foreground : Color.muted
+                accent: focused ? Color.urgent : Color.accent
                 selected: shown
-                opacity: shown || activeFocus || hot || root.workspaceHasWindows(root.workspaceById(modelData)) ? 1 : 0.55
+                tooltipText: "Workspace " + modelData + (shown ? " · Current" : "") + (occupied ? " · Has windows" : " · Empty")
                 focusable: true
                 onClicked: {
                   workspacePicker.close()
@@ -468,28 +472,35 @@ BarWidget {
             horizontalItemAlignment: Grid.AlignHCenter
             scale: displayButton.pressScale
             readonly property color labelColor: displayButton.active ? displayButton.activeColor : displayButton.foreground
-            readonly property real labelSize: root.vertical ? Math.round(displayButton.fontSize * 0.8) : displayButton.fontSize
-            Text {
-              width: Style.space(22)
+            OpticalGlyph {
+              id: displayIcon
+              width: root.vertical ? displayButton.width : Style.space(22)
+              height: root.vertical ? Math.floor(displayButton.height / 2) : displayName.implicitHeight
               text: group.display.icon || "\uf108"
-              textFormat: Text.PlainText
-              horizontalAlignment: Text.AlignHCenter
               color: displayLabel.labelColor
-              font.family: displayButton.fontFamily
-              font.pixelSize: displayLabel.labelSize
-              renderType: Text.NativeRendering
+              fontFamily: displayButton.fontFamily
+              fontSize: displayButton.fontSize
+              paintedSize: root.vertical ? Style.bar.iconSize : Math.max(tightWidth, tightHeight)
+            }
+            OpticalGlyph {
+              visible: root.vertical
+              width: displayButton.width
+              height: displayButton.height - displayIcon.height
+              text: group.visibleWorkspaceId > 0 ? String(group.visibleWorkspaceId) : "–"
+              color: Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === group.visibleWorkspaceId
+                ? displayButton.activeColor : displayLabel.labelColor
+              fontFamily: displayButton.fontFamily
+              fontSize: Math.round(displayButton.fontSize * 0.8)
+              paintedSize: Math.max(1, Math.min(Math.max(tightWidth, tightHeight), width - Style.space(4)))
             }
             Text {
-              visible: root.vertical || !root.setting("iconOnly", false)
-              text: root.vertical ? (group.visibleWorkspaceId > 0 ? String(group.visibleWorkspaceId) : "–") : (group.display.name || group.connector)
+              id: displayName
+              visible: !root.vertical && !root.setting("iconOnly", false)
+              text: group.display.name || group.connector
               textFormat: Text.PlainText
-              width: root.vertical ? Math.max(1, root.barSize - Style.space(4)) : implicitWidth
-              elide: Text.ElideRight
-              horizontalAlignment: Text.AlignHCenter
-              color: root.vertical && Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === group.visibleWorkspaceId
-                ? displayButton.activeColor : displayLabel.labelColor
+              color: displayLabel.labelColor
               font.family: displayButton.fontFamily
-              font.pixelSize: displayLabel.labelSize
+              font.pixelSize: displayButton.fontSize
               renderType: Text.NativeRendering
             }
           }
