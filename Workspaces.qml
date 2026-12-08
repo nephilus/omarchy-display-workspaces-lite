@@ -358,40 +358,20 @@ BarWidget {
     anchorItem: null
     property var monitor: null
     readonly property var workspaceIds: root.workspacesFor(monitor)
-    property int requestedPreviewId: 0
-    readonly property int previewId: {
-      if (workspaceIds.indexOf(requestedPreviewId) >= 0) return requestedPreviewId
-      var active = monitor ? monitor.activeWorkspace : null
-      return active && active.id > 0 ? active.id : (workspaceIds[0] || 0)
-    }
-    readonly property var previewWorkspace: root.workspaceById(previewId)
-    readonly property var previewWindows: previewWorkspace ? previewWorkspace.toplevels.values : []
     contentWidth: fittedContentWidth(Style.space(520))
     contentHeight: fittedContentHeight(loadedContentHeight, Style.space(560))
     focusTarget: loadedContent
     onAnchorItemChanged: if (!anchorItem) close()
 
-    property Timer previewHover: Timer {
-      property int workspaceId: 0
-      interval: 120
-      onTriggered: if (workspacePicker.open) workspacePicker.requestedPreviewId = workspaceId
-    }
-
-    function previewOnHover(id, hovered) {
-      if (hovered) {
-        previewHover.workspaceId = id
-        previewHover.restart()
-      } else if (previewHover.workspaceId === id) {
-        previewHover.stop()
-      }
+    function chooseWorkspace(id) {
+      close()
+      root.focusWorkspace(id)
     }
 
     function toggle(anchor, displayMonitor) {
       if (open && anchorItem === anchor) {
         close()
       } else {
-        previewHover.stop()
-        requestedPreviewId = 0
         if (loadedContent) loadedContent.contentY = 0
         anchorItem = anchor
         monitor = displayMonitor
@@ -429,147 +409,160 @@ BarWidget {
           }
           Text {
             visible: !workspacePicker.workspaceIds.length
-            text: "No numbered workspaces"
-            color: Color.foreground
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-          }
-          GridLayout {
-            width: parent.width
-            columns: Math.max(1, Math.floor((width + columnSpacing) / (Style.space(64) + columnSpacing)))
-            columnSpacing: Style.space(4)
-            rowSpacing: Style.space(4)
-            uniformCellWidths: true
-
-            Repeater {
-              model: workspacePicker.workspaceIds
-              delegate: Button {
-                required property int modelData
-                readonly property var visibleWorkspace: workspacePicker.monitor ? workspacePicker.monitor.activeWorkspace : null
-                readonly property bool shown: !!visibleWorkspace && visibleWorkspace.id === modelData
-                readonly property bool focused: !!Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === modelData
-                readonly property bool occupied: root.workspaceHasWindows(root.workspaceById(modelData))
-                Layout.fillWidth: true
-                text: shown ? "[" + modelData + "]" : String(modelData)
-                iconText: occupied ? "•" : ""
-                iconSize: Style.font.body
-                foreground: shown || occupied ? Color.foreground : Color.muted
-                accent: focused ? Color.urgent : Color.accent
-                selected: shown
-                tooltipText: "Workspace " + modelData + (shown ? " · Current" : "") + (occupied ? " · Has windows" : " · Empty")
-                focusable: true
-                onHovered: function(hovered) { workspacePicker.previewOnHover(modelData, hovered) }
-                onActiveFocusChanged: if (activeFocus) {
-                  workspacePicker.previewHover.stop()
-                  workspacePicker.requestedPreviewId = modelData
-                }
-                onClicked: {
-                  workspacePicker.close()
-                  root.focusWorkspace(modelData)
-                }
-              }
-            }
-          }
-          Text {
-            visible: workspacePicker.previewId > 0
-            width: parent.width
-            text: strings.t("preview.heading").arg(I18n.formatNumber(workspacePicker.previewId))
-            textFormat: Text.PlainText
-            color: Color.foreground
-            font.family: Style.font.family
-            font.pixelSize: Style.font.subtitle
-            font.bold: true
-          }
-          Text {
-            visible: workspacePicker.previewId > 0 && !workspacePicker.previewWindows.length
-            text: strings.t("preview.empty")
+            text: strings.t("picker.empty")
             textFormat: Text.PlainText
             color: Color.muted
             font.family: Style.font.family
             font.pixelSize: Style.font.body
           }
-          Repeater {
-            model: workspacePicker.previewWindows
-            delegate: Column {
-              id: windowCard
-              required property var modelData
-              readonly property var source: {
-                if (!modelData) return null
-                var handle = modelData.wayland
-                if (handle) return handle
-                // The IPC window can appear before its foreign-toplevel wrapper.
-                // Follow that model too, matching only the compositor address.
-                var address = modelData.address
-                return address ? ToplevelManager.toplevels.values.find(function(window) {
-                  return window.HyprlandToplevel.address === address
-                }) || null : null
-              }
-              width: body.width
-              spacing: Style.space(4)
+          Grid {
+            id: workspaceGrid
+            width: parent.width
+            columns: width >= Style.space(420) ? 2 : 1
+            spacing: Style.space(12)
 
-              Rectangle {
-                width: parent.width
-                height: Math.round(Math.min(width * 9 / 16, Style.space(270)))
-                color: Qt.alpha(Color.foreground, 0.07)
-                radius: Style.cornerRadius
+            Repeater {
+              model: workspacePicker.workspaceIds
+              delegate: Column {
+                id: workspaceCard
+                required property int modelData
+                readonly property var workspace: root.workspaceById(modelData)
+                readonly property var windows: workspace ? workspace.toplevels.values : []
+                readonly property bool shown: workspacePicker.monitor
+                  && workspacePicker.monitor.activeWorkspace?.id === modelData
+                readonly property bool focused: Hyprland.focusedWorkspace?.id === modelData
+                readonly property string number: I18n.formatNumber(modelData)
+                width: Math.floor((workspaceGrid.width - (workspaceGrid.columns - 1) * workspaceGrid.spacing)
+                  / workspaceGrid.columns)
+                spacing: Style.space(4)
 
-                Loader {
-                  id: thumbnail
-                  anchors.fill: parent
-                  anchors.margins: Style.space(4)
-                  // Take one frame per visible row. Closing the picker unloads
-                  // the views immediately, even while the card fades out.
-                  active: workspacePicker.open && !!windowCard.source
-                    && windowCard.y + height > scroller.contentY
-                    && windowCard.y < scroller.contentY + scroller.height
-                  sourceComponent: ScreencopyView {
-                    id: snapshot
-                    property bool failed: false
-                    property bool retried: false
-                    anchors.centerIn: parent
-                    constraintSize: Qt.size(parent.width, parent.height)
-                    captureSource: failed || retry.running ? null : windowCard.source
-                    paintCursor: false
-                    live: false
-                    onStopped: {
-                      // A resize can invalidate the compositor's buffer offer.
-                      // Recreate the context once after the geometry settles.
-                      if (!retried && windowCard.source) {
-                        retried = true
-                        retry.start()
-                      } else {
-                        failed = true
-                      }
-                    }
-
-                    Timer { id: retry; interval: 180 }
-
-                    Timer {
-                      interval: 2000
-                      running: !snapshot.hasContent && !snapshot.failed && !retry.running
-                      onTriggered: snapshot.failed = true
-                    }
+                Button {
+                  width: parent.width
+                  height: Math.max(implicitHeight, Style.space(44))
+                  leftAlign: true
+                  bordered: true
+                  focusable: true
+                  text: strings.t("preview.heading").arg(workspaceCard.shown ? "[" + workspaceCard.number + "]" : workspaceCard.number)
+                  iconText: workspaceCard.windows.length ? "•" : ""
+                  foreground: workspaceCard.shown || workspaceCard.windows.length ? Color.foreground : Color.muted
+                  accent: workspaceCard.focused ? Color.urgent : Color.accent
+                  selected: workspaceCard.shown
+                  onClicked: workspacePicker.chooseWorkspace(workspaceCard.modelData)
+                  onActiveFocusChanged: if (activeFocus) {
+                    var top = workspaceGrid.y + workspaceCard.y
+                    if (top < scroller.contentY) scroller.contentY = top
+                    else if (top + height > scroller.contentY + scroller.height)
+                      scroller.contentY = top + height - scroller.height
                   }
                 }
                 Text {
-                  anchors.centerIn: parent
-                  visible: workspacePicker.open && (!thumbnail.item || !thumbnail.item.hasContent)
-                  text: thumbnail.item && !thumbnail.item.failed
-                    ? strings.t("preview.loading") : strings.t("preview.unavailable")
+                  visible: !workspaceCard.windows.length
+                  width: parent.width
+                  text: strings.t("preview.empty")
                   textFormat: Text.PlainText
+                  wrapMode: Text.WordWrap
                   color: Color.muted
                   font.family: Style.font.family
                   font.pixelSize: Style.font.body
                 }
-              }
-              Text {
-                width: parent.width
-                text: windowCard.modelData ? (windowCard.modelData.title || strings.t("preview.untitled")) : ""
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                color: Color.foreground
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
+                Repeater {
+                  model: workspaceCard.windows
+                  delegate: Controls.AbstractButton {
+                    id: windowCard
+                    required property var modelData
+                    readonly property var source: {
+                      if (!modelData) return null
+                      var handle = modelData.wayland
+                      if (handle) return handle
+                      // The IPC window can appear before its foreign-toplevel wrapper.
+                      var address = modelData.address
+                      return address ? ToplevelManager.toplevels.values.find(function(window) {
+                        return window.HyprlandToplevel.address === address
+                      }) || null : null
+                    }
+                    readonly property real previewTop: workspaceGrid.y + workspaceCard.y + y
+                    width: workspaceCard.width
+                    height: Math.round(Math.min(width * 9 / 16, Style.space(270))) + caption.implicitHeight + Style.space(12)
+                    padding: Style.space(4)
+                    // The section header already provides one keyboard stop per workspace.
+                    focusPolicy: Qt.NoFocus
+                    hoverEnabled: true
+                    text: modelData?.title || strings.t("preview.untitled")
+                    Accessible.name: strings.t("preview.open").arg(workspaceCard.number).arg(text)
+                    onClicked: workspacePicker.chooseWorkspace(workspaceCard.modelData)
+
+                    background: Rectangle {
+                      color: Qt.alpha(Color.foreground, windowCard.down ? 0.18 : 0.07)
+                      border.width: windowCard.hovered || windowCard.down ? 1 : 0
+                      border.color: Color.accent
+                      radius: Style.cornerRadius
+                    }
+                    contentItem: Item {
+                      Item {
+                        id: imageArea
+                        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: caption.top; bottomMargin: Style.space(4) }
+
+                        Loader {
+                          id: thumbnail
+                          anchors.fill: parent
+                          // Capture visible tiles only; release the buffers on close.
+                          active: workspacePicker.open && !!windowCard.source
+                            && windowCard.previewTop + windowCard.height > scroller.contentY
+                            && windowCard.previewTop < scroller.contentY + scroller.height
+                          sourceComponent: ScreencopyView {
+                            id: snapshot
+                            property bool failed: false
+                            property bool retried: false
+                            anchors.centerIn: parent
+                            constraintSize: Qt.size(parent.width, parent.height)
+                            captureSource: failed || retry.running ? null : windowCard.source
+                            paintCursor: false
+                            live: false
+                            onStopped: {
+                              // Retry once if a resize invalidated the buffer offer.
+                              if (!retried && windowCard.source) {
+                                retried = true
+                                retry.start()
+                              } else {
+                                failed = true
+                              }
+                            }
+
+                            Timer { id: retry; interval: 180 }
+                            Timer {
+                              interval: 2000
+                              running: !snapshot.hasContent && !snapshot.failed && !retry.running
+                              onTriggered: snapshot.failed = true
+                            }
+                          }
+                        }
+                        Text {
+                          anchors.centerIn: parent
+                          width: parent.width
+                          visible: workspacePicker.open && (!thumbnail.item || !thumbnail.item.hasContent)
+                          text: thumbnail.item && !thumbnail.item.failed
+                            ? strings.t("preview.loading") : strings.t("preview.unavailable")
+                          textFormat: Text.PlainText
+                          horizontalAlignment: Text.AlignHCenter
+                          wrapMode: Text.WordWrap
+                          color: Color.muted
+                          font.family: Style.font.family
+                          font.pixelSize: Style.font.body
+                        }
+                      }
+                      Text {
+                        id: caption
+                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                        text: windowCard.text
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Color.foreground
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.body
+                      }
+                    }
+                  }
+                }
               }
             }
           }

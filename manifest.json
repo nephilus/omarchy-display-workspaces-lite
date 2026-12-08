@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "display.workspaces.lite",
   "name": "Omarchy Display Workspaces Lite",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "nephilus (based on Omarchy)",
   "description": "Named per-display workspace groups for the Omarchy menubar",
   "kinds": [
