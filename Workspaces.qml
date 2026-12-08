@@ -3,6 +3,7 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Ui
 
@@ -20,6 +21,8 @@ BarWidget {
     return widgets.length ? widgets[0] : null
   }
   readonly property string cursorDisplayName: cursorKnown ? displayAt(cursorPosition.x, cursorPosition.y) : ""
+
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   function finiteNumber(value) { return typeof value === "number" && isFinite(value) }
 
@@ -50,7 +53,6 @@ BarWidget {
   Component.onCompleted: { refreshDisplayOrder(); scheduleRefresh() }
   Component.onDestruction: { cursorQuery.running = false; refreshTimer.stop(); catalogQuery.running = false }
   onSettingsChanged: refreshDisplayOrder()
-  onVerticalChanged: if (!vertical) workspacePicker.close()
 
   Timer { id: refreshTimer; interval: 100; onTriggered: root.refreshModels() }
 
@@ -356,16 +358,41 @@ BarWidget {
     anchorItem: null
     property var monitor: null
     readonly property var workspaceIds: root.workspacesFor(monitor)
-    contentWidth: fittedContentWidth(Style.space(320))
-    contentHeight: fittedContentHeight(loadedContentHeight, Style.space(400))
+    property int requestedPreviewId: 0
+    readonly property int previewId: {
+      if (workspaceIds.indexOf(requestedPreviewId) >= 0) return requestedPreviewId
+      var active = monitor ? monitor.activeWorkspace : null
+      return active && active.id > 0 ? active.id : (workspaceIds[0] || 0)
+    }
+    readonly property var previewWorkspace: root.workspaceById(previewId)
+    readonly property var previewWindows: previewWorkspace ? previewWorkspace.toplevels.values : []
+    contentWidth: fittedContentWidth(Style.space(520))
+    contentHeight: fittedContentHeight(loadedContentHeight, Style.space(560))
     focusTarget: loadedContent
     onAnchorItemChanged: if (!anchorItem) close()
-    onMonitorChanged: if (loadedContent) loadedContent.contentY = 0
+
+    property Timer previewHover: Timer {
+      property int workspaceId: 0
+      interval: 120
+      onTriggered: if (workspacePicker.open) workspacePicker.requestedPreviewId = workspaceId
+    }
+
+    function previewOnHover(id, hovered) {
+      if (hovered) {
+        previewHover.workspaceId = id
+        previewHover.restart()
+      } else if (previewHover.workspaceId === id) {
+        previewHover.stop()
+      }
+    }
 
     function toggle(anchor, displayMonitor) {
       if (open && anchorItem === anchor) {
         close()
       } else {
+        previewHover.stop()
+        requestedPreviewId = 0
+        if (loadedContent) loadedContent.contentY = 0
         anchorItem = anchor
         monitor = displayMonitor
         open = true
@@ -431,10 +458,118 @@ BarWidget {
                 selected: shown
                 tooltipText: "Workspace " + modelData + (shown ? " · Current" : "") + (occupied ? " · Has windows" : " · Empty")
                 focusable: true
+                onHovered: function(hovered) { workspacePicker.previewOnHover(modelData, hovered) }
+                onActiveFocusChanged: if (activeFocus) {
+                  workspacePicker.previewHover.stop()
+                  workspacePicker.requestedPreviewId = modelData
+                }
                 onClicked: {
                   workspacePicker.close()
                   root.focusWorkspace(modelData)
                 }
+              }
+            }
+          }
+          Text {
+            visible: workspacePicker.previewId > 0
+            width: parent.width
+            text: strings.t("preview.heading").arg(I18n.formatNumber(workspacePicker.previewId))
+            textFormat: Text.PlainText
+            color: Color.foreground
+            font.family: Style.font.family
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+          }
+          Text {
+            visible: workspacePicker.previewId > 0 && !workspacePicker.previewWindows.length
+            text: strings.t("preview.empty")
+            textFormat: Text.PlainText
+            color: Color.muted
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+          Repeater {
+            model: workspacePicker.previewWindows
+            delegate: Column {
+              id: windowCard
+              required property var modelData
+              readonly property var source: {
+                if (!modelData) return null
+                var handle = modelData.wayland
+                if (handle) return handle
+                // The IPC window can appear before its foreign-toplevel wrapper.
+                // Follow that model too, matching only the compositor address.
+                var address = modelData.address
+                return address ? ToplevelManager.toplevels.values.find(function(window) {
+                  return window.HyprlandToplevel.address === address
+                }) || null : null
+              }
+              width: body.width
+              spacing: Style.space(4)
+
+              Rectangle {
+                width: parent.width
+                height: Math.round(Math.min(width * 9 / 16, Style.space(270)))
+                color: Qt.alpha(Color.foreground, 0.07)
+                radius: Style.cornerRadius
+
+                Loader {
+                  id: thumbnail
+                  anchors.fill: parent
+                  anchors.margins: Style.space(4)
+                  // Take one frame per visible row. Closing the picker unloads
+                  // the views immediately, even while the card fades out.
+                  active: workspacePicker.open && !!windowCard.source
+                    && windowCard.y + height > scroller.contentY
+                    && windowCard.y < scroller.contentY + scroller.height
+                  sourceComponent: ScreencopyView {
+                    id: snapshot
+                    property bool failed: false
+                    property bool retried: false
+                    anchors.centerIn: parent
+                    constraintSize: Qt.size(parent.width, parent.height)
+                    captureSource: failed || retry.running ? null : windowCard.source
+                    paintCursor: false
+                    live: false
+                    onStopped: {
+                      // A resize can invalidate the compositor's buffer offer.
+                      // Recreate the context once after the geometry settles.
+                      if (!retried && windowCard.source) {
+                        retried = true
+                        retry.start()
+                      } else {
+                        failed = true
+                      }
+                    }
+
+                    Timer { id: retry; interval: 180 }
+
+                    Timer {
+                      interval: 2000
+                      running: !snapshot.hasContent && !snapshot.failed && !retry.running
+                      onTriggered: snapshot.failed = true
+                    }
+                  }
+                }
+                Text {
+                  anchors.centerIn: parent
+                  visible: workspacePicker.open && (!thumbnail.item || !thumbnail.item.hasContent)
+                  text: thumbnail.item && !thumbnail.item.failed
+                    ? strings.t("preview.loading") : strings.t("preview.unavailable")
+                  textFormat: Text.PlainText
+                  color: Color.muted
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.body
+                }
+              }
+              Text {
+                width: parent.width
+                text: windowCard.modelData ? (windowCard.modelData.title || strings.t("preview.untitled")) : ""
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Color.foreground
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
               }
             }
           }
@@ -506,13 +641,13 @@ BarWidget {
           }
           tooltipText: (group.display.name || group.connector) + " · " + group.connector
             + (root.vertical && group.visibleWorkspaceId > 0 ? " · Workspace " + group.visibleWorkspaceId : "")
-            + (root.vertical ? "\nClick to choose a workspace · Middle-click to focus this display" : "")
+            + "\n" + strings.t("picker.tooltip")
             + "\nRight-click to customize this menubar"
           horizontalMargin: 4; fixedHeight: root.barSize
           onPressed: function(button) {
             if (button === Qt.RightButton) settingsPanel.toggle()
-            else if (root.vertical && button === Qt.LeftButton) workspacePicker.toggle(displayButton, group.modelData)
-            else if (button === (root.vertical ? Qt.MiddleButton : Qt.LeftButton) && group.modelData.activeWorkspace)
+            else if (button === Qt.LeftButton) workspacePicker.toggle(displayButton, group.modelData)
+            else if (button === Qt.MiddleButton && group.modelData.activeWorkspace)
               group.modelData.activeWorkspace.activate()
           }
         }

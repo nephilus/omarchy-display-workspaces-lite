@@ -1,0 +1,8 @@
+{
+  "picker.tooltip": "Click to preview or choose a workspace · Middle-click to focus this display",
+  "preview.heading": "Workspace %1 preview",
+  "preview.empty": "No windows on this workspace",
+  "preview.loading": "Preparing preview…",
+  "preview.unavailable": "Preview unavailable",
+  "preview.untitled": "Untitled window"
+}

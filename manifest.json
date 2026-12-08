@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "display.workspaces.lite",
   "name": "Omarchy Display Workspaces Lite",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "author": "nephilus (based on Omarchy)",
   "description": "Named per-display workspace groups for the Omarchy menubar",
   "kinds": [
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Display Workspaces Lite",
-    "description": "Groups configured workspaces by display. Tracks cursor display, visible workspace, and keyboard focus. Right-click to name displays, choose icons, and arrange display-group order. It never changes monitor geometry, workspace rules, profiles, or output state.",
+    "description": "Groups configured workspaces by display and previews their windows on click. Tracks cursor display, visible workspace, and keyboard focus. Right-click to name displays, choose icons, and arrange display-group order. It never changes monitor geometry, workspace rules, profiles, or output state.",
     "category": "Compositor",
     "allowMultiple": false
   },
